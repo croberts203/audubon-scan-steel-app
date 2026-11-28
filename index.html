@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audubon Scan Steel App</title>
+<meta name="description" content="Size existing steel from a laser scan against the Steel Manual, then send the frame to STAAD or RISA.">
+<meta name="theme-color" content="#1240e0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: engineering datasheet — exact, calm, built for checking numbers.
+   IDEA: a survey sheet: the scan is the drawing, members are tagged on it, and each tag opens its measurement record.
+   PICTURE: the 3D scan with colour-coded member centerlines and size tags, filling the right of the first screen.
+   COLOUR and TYPE: cobalt #1240e0 title strip, white, black, pale #eef2ff zones; Space Grotesk 600 + Inter.
+   LAYOUT: narrow cobalt strip; inputs in a left column, the scan and member record on the right; stacks under 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e9ecf5);--mute:light-dark(#4a5470,#9aa6c2);--line:light-dark(#d5dbec,#26304a);--zone:light-dark(#eef2ff,#121a33);--co:#1240e0;--field:light-dark(#ffffff,#0f1528)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--co);color:#fff;padding:18px max(4vw,16px) 16px}
+header h1{font:600 clamp(28px,4vw,40px)/1.05 "Space Grotesk",Inter,sans-serif;margin:0}
+header p{margin:6px 0 0;font-size:15px;opacity:.92;max-width:70ch}
+.wrap{max-width:1320px;margin:0 auto;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:0}
+aside{background:var(--zone);padding:16px max(2vw,16px) 24px;border-right:1px solid var(--line)}
+main{padding:16px max(2vw,16px) 32px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 16px}
+fieldset:first-child{border-top:0;padding-top:0}
+legend{font:600 16px "Space Grotesk",Inter,sans-serif;padding:0;margin-bottom:8px}
+label{display:block;font-size:13px;color:var(--mute);margin:0 0 10px}
+label .u{float:right}
+input,select,textarea{width:100%;font:16px Inter,sans-serif;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:44px;margin-top:3px}
+textarea{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;min-height:160px;resize:vertical}
+input[type=checkbox]{width:20px;min-height:20px;margin:0}
+input[type=file]{padding:9px 8px}
+:focus-visible{outline:2.5px solid var(--co);outline-offset:2px}
+label.chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;margin:0 0 8px}
+label.na{color:var(--mute)}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--co);background:transparent;color:var(--co);cursor:pointer}
+.btn.solid{background:var(--co);color:#fff}
+.btn:disabled{opacity:.5}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.small{font-size:13px;color:var(--mute);margin:6px 0}
+.warn{color:#c62828}
+.bar{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-bottom:10px}
+.seg{display:inline-flex;border:1px solid var(--co);border-radius:8px;overflow:hidden}
+.seg button{font:600 14px Inter,sans-serif;min-height:40px;padding:0 14px;border:0;background:transparent;color:var(--co);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--co);color:#fff}
+.fig{position:relative;height:min(62vh,560px);min-height:340px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--mute);margin:8px 0 0}
+.key i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+#detail{margin-top:18px;border-top:2px solid var(--ink);padding-top:12px}
+#detail h2{font:600 clamp(20px,2.4vw,26px)/1.15 "Space Grotesk",Inter,sans-serif;margin:0 0 4px}
+#detail h3{font:600 16px "Space Grotesk",Inter,sans-serif;margin:16px 0 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:0 10px;margin-top:10px}
+label.wide{margin-top:12px;max-width:420px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-weight:600;text-align:left;border-bottom:1.5px solid var(--ink);padding:6px 8px}
+td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.keyrow td{background:light-dark(#fff7e0,#2a2410)}
+.thk{margin-top:12px;padding:10px 12px;border-left:3px solid var(--co);background:var(--zone);border-radius:0 8px 8px 0}
+.thk .lead{margin:0 0 6px;font-weight:600;font-size:14px}
+#detail tr.on td{background:light-dark(#dbe4ff,#1b2850)}
+#list tr{cursor:pointer}#list tr.on td{background:light-dark(#dbe4ff,#1b2850)}
+.st{font-weight:600;text-transform:uppercase;font-size:12px;letter-spacing:0}
+.st.pass{color:#1a7f37}.st.flag{color:#c62828}.st.notmeasured{color:var(--mute)}
+.scroll{overflow-x:auto}
+.notes{font-size:13px;color:var(--mute);padding-left:18px;margin:8px 0}
+details{margin-top:8px}summary{cursor:pointer;font-size:14px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);order:2}main{order:1}}
+@media(prefers-reduced-motion:no-preference){.btn,.seg button{transition:background .15s}}
+</style>
+</head>
+<body>
+<header><h1>Audubon Scan Steel App</h1><p>Size existing steel from a laser scan against the Steel Manual, then send the frame to STAAD or RISA.</p></header>
+<div class="wrap">
+<aside aria-label="Project, scan and export">
+  <fieldset><legend>Project</legend>
+    <div class="row2"><label>Project<select id="proj"></select></label><button class="btn" id="newp">New</button></div>
+    <label>Project name<input id="pname" autocomplete="off"></label>
+    <p class="small" style="margin-top:0">Shape databases for this project</p><div id="libs"></div>
+  </fieldset>
+  <fieldset><legend>Scan</legend>
+    <label>Units in the file<select id="unit"><option value="m">metres</option><option value="ft">feet</option><option value="mm">millimetres</option><option value="in">inches</option></select></label>
+    <label>Open a point cloud<input type="file" id="file" accept=".pts,.xyz,.txt,.csv,.las,.laz,.e57,.rcp,.rcs"></label>
+    <p class="small" id="info">Loading shape tables…</p>
+    <p class="small">E57, PTS, XYZ, TXT, CSV or LAS, exported from ReCap, Navisworks or the scanner software. E57 is always read in metres. Large scans are thinned for display.</p>
+    <div class="acts"><button class="btn" id="sample">Load sample frame</button><button class="btn" id="clear">Clear scan</button></div>
+  </fieldset>
+  <fieldset><legend>Members</legend>
+    <div id="list" class="scroll"></div>
+    <div class="acts"><button class="btn" id="readAll">Read d and bf for all members from the scan</button></div>
+    <label style="margin-top:10px">Import a member list (CSV)<input type="file" id="csv" accept=".csv,.txt"></label>
+    <p class="small">Columns: tag, x1, y1, z1, x2, y2, z2 (ft), then d, bf, tf, tw, k, scan tolerance (in), thickness source (scan or gauge) and gauge tolerance (in).</p>
+  </fieldset>
+  <fieldset><legend>Send to STAAD or RISA</legend>
+    <div class="acts"><button class="btn solid" id="exStd">STAAD file (.std)</button><button class="btn" id="exDxf">3D DXF</button></div>
+    <p class="small">RISA-3D opens the .std file with File &gt; Import &gt; STAAD, or the DXF with File &gt; Import &gt; DXF.</p>
+    <div id="out"></div>
+  </fieldset>
+  <fieldset><legend>Drawings</legend>
+    <div class="acts"><button class="btn solid" id="drPdf">Drawing sheet (PDF)</button><button class="btn" id="drDxf">2D drawing (DXF)</button><button class="btn" id="dr3d">3D model (DXF)</button></div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="drPts"> Put the scan points in the 3D DXF</label>
+    <p class="small">Plan, front and side elevations with member sizes and dimensions between framing members, and a member schedule. The 3D model is in the scan's coordinates, so it lands on the ReCap scan in Navisworks (Append) or AutoCAD (attach the .rcp at 0,0,0). For DWG, open a DXF in AutoCAD and save as DWG.</p>
+    <p class="small" id="drMsg" aria-live="polite"></p>
+  </fieldset>
+</aside>
+<main>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="Mode"><button id="mSel" aria-pressed="true">Select</button><button id="mMeas" aria-pressed="false">Measure</button></div>
+    <div class="seg" role="group" aria-label="View"><button data-v="iso">3D</button><button data-v="plan">Plan</button><button data-v="front">Front</button><button data-v="side">Side</button></div>
+  </div>
+  <div class="fig"><canvas id="cv" aria-label="Laser scan with member centerlines and sizes"></canvas></div>
+  <div class="key"><span><i style="background:#1a7f37"></i>Matched</span><span><i style="background:#b86e00"></i>Lightest that fits, verify</span><span><i style="background:#1240e0"></i>Set after verification</span><span><i style="background:#c62828"></i>Not identified</span></div>
+  <p class="small" id="meas">Drag to orbit, shift-drag or right-drag to pan, wheel or pinch to zoom. Click a member for its scan dimensions.</p>
+  <section id="detail" aria-live="polite"></section>
+</main>
+</div>
+<script src="js/config.js" onerror="this.remove()"></script>
+<script src="js/auth.js"></script>
+<script src="js/e57.js"></script>
+<script src="js/sizer.js"></script>
+<script src="js/drawings.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>

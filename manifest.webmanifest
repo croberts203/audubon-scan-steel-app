@@ -1,0 +1,34 @@
+{
+  "name": "Audubon Scan Steel App",
+  "short_name": "Audubon Steel",
+  "description": "Size existing steel from a laser scan against the Steel Manual, then send the frame to STAAD or RISA, with drawings in PDF and DXF.",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#ffffff",
+  "theme_color": "#1240e0",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./index.html",
+      "accept": {
+        "application/octet-stream": [".e57", ".las", ".pts", ".xyz"],
+        "text/plain": [".pts", ".xyz", ".txt"],
+        "text/csv": [".csv"]
+      },
+      "launch_type": "single-client"
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" },
+  "screenshots": [
+    { "src": "icons/screenshot-wide.png", "sizes": "1400x900", "type": "image/png", "form_factor": "wide", "label": "A scanned platform with member sizes" },
+    { "src": "icons/screenshot-narrow.png", "sizes": "540x960", "type": "image/png", "form_factor": "narrow", "label": "Member record: scan against the Steel Manual" }
+  ]
+}
