@@ -511,15 +511,21 @@ function readSection(m, opt = {}) {
   // Candidates from evidence: every shape that agrees with each size the scan measured (mill tolerance
   // plus three times its uncertainty) and is not smaller than the points show where a size was not seen
   const cT = Math.cos(top.th), sT = Math.sin(top.th);
-  const PX = pts.map(p => (cT * (p[0] - top.cx) + sT * (p[1] - top.cy)) * 12), PY = pts.map(p => (-sT * (p[0] - top.cx) + cT * (p[1] - top.cy)) * 12);
-  const spanD = pctl(PY, 0.995) - pctl(PY, 0.005), spanB = pctl(PX, 0.995) - pctl(PX, 0.005), slack = 3 * sigma * 12 + 0.25;
+  // spread of the points the fitted steel explains (pipes and other clutter left out)
+  const onSteel = pts.filter((p, i) => rTop[i] <= Math.max(3 * sigma, 0.25 / 12));
+  const PX = onSteel.map(p => (cT * (p[0] - top.cx) + sT * (p[1] - top.cy)) * 12), PY = onSteel.map(p => (-sT * (p[0] - top.cx) + cT * (p[1] - top.cy)) * 12);
+  const spanD = pctl(PY, 0.99) - pctl(PY, 0.01), spanB = pctl(PX, 0.99) - pctl(PX, 0.01), slack = 3 * sigma * 12 + 0.5;
   const within = (x, k, v, u) => { const mt = millTol(x), lim = (k === 'd' ? mt.d : mt.bf), dv = x[k] - v, e = Math.max(1 / 16, 3 * (u || 0));
     return dv <= lim[0] + e && dv >= -lim[1] - e; };
   const evid = near.filter(x =>
     (out.dSeen ? within(x, 'd', out.d, out.ud) : x.d >= spanD - slack) &&
     (out.bfSeen ? within(x, 'bf', out.bf, out.ubf) : out.bfFace ? (x.bf >= out.bf - 2 * (out.ubf || 0.5) - slack && x.bf <= out.bf + 2 * (out.ubf || 0.5) + slack) : x.bf >= Math.min(spanB, spanD) - slack) &&
     (!(out.dSeen && out.bfSeen) || ((out.tf == null || Math.abs(x.tf - out.tf) <= tt) && (out.tw == null || Math.abs(x.tw - out.tw) <= tt))));
-  const fitsL = [...new Set([...okCost.map(f => f.s.label), ...same.map(x => x.label), ...evid.map(x => x.label)])];
+  // Hard limits on every candidate, however it was found: a shape cannot be shallower or narrower than
+  // the points it would have to hold (a 4 in flange cannot carry points spread over 10 in)
+  const possible = x => x.d >= spanD - slack && x.bf >= spanB - slack && (!out.dSeen || within(x, 'd', out.d, out.ud)) && (!out.bfSeen || within(x, 'bf', out.bf, out.ubf));
+  let fitsL = [...new Set([...okCost.map(f => f.s.label), ...same.map(x => x.label), ...evid.map(x => x.label)])].filter(l => { const x = near.find(y => y.label === l); return x && possible(x); });
+  if (!fitsL.length) fitsL = near.filter(possible).sort((a, b) => a.W - b.W).slice(0, 12).map(x => x.label);
   return { ok: true, d: Math.round(out.d * 1000) / 1000, bf: Math.round(out.bf * 1000) / 1000, tf: out.tf, tw: out.tw, dSeen: !!out.dSeen, bfSeen: !!out.bfSeen,
     ud: out.ud, ubf: out.ubf, utf: out.utf, utw: out.utw, noise: Math.round(sigma * 12 * 1000) / 1000, cost: top.cost * 144, best: s.label, fits: fitsL, n: all, web, beta: betaFor(m.a, m.b, web),
     note: `${all.toLocaleString('en-US')} scan points in ${ts.length} slices; noise ${fmt(sigma * 12, 3)} in. Best fit ${s.label}` + (fitsL.length > 1 ? ` (also fit: ${fitsL.slice(1, 6).join(', ')}${fitsL.length > 6 ? ', …' : ''})` : '') +
