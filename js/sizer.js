@@ -526,7 +526,10 @@ function readSection(m, opt = {}) {
   const possible = x => x.d >= spanD - slack && x.bf >= spanB - slack && (!out.dSeen || within(x, 'd', out.d, out.ud)) && (!out.bfSeen || within(x, 'bf', out.bf, out.ubf));
   let fitsL = [...new Set([...okCost.map(f => f.s.label), ...same.map(x => x.label), ...evid.map(x => x.label)])].filter(l => { const x = near.find(y => y.label === l); return x && possible(x); });
   if (!fitsL.length) fitsL = near.filter(possible).sort((a, b) => a.W - b.W).slice(0, 12).map(x => x.label);
-  return { ok: true, d: Math.round(out.d * 1000) / 1000, bf: Math.round(out.bf * 1000) / 1000, tf: out.tf, tw: out.tw, dSeen: !!out.dSeen, bfSeen: !!out.bfSeen,
+  // the section's points in the fitted shape's own axes (x across the flanges, y along the depth), inches, for the report
+  const sp = [], stp = Math.max(1, Math.ceil(pts.length / 1500));
+  for (let i = 0; i < pts.length; i += stp) { const p = pts[i], rx = p[0] - top.cx, ry = p[1] - top.cy; sp.push([Math.round((cT * rx + sT * ry) * 12 * 1000) / 1000, Math.round((-sT * rx + cT * ry) * 12 * 1000) / 1000]); }
+  return { ok: true, sectionPts: sp, d: Math.round(out.d * 1000) / 1000, bf: Math.round(out.bf * 1000) / 1000, tf: out.tf, tw: out.tw, dSeen: !!out.dSeen, bfSeen: !!out.bfSeen,
     ud: out.ud, ubf: out.ubf, utf: out.utf, utw: out.utw, noise: Math.round(sigma * 12 * 1000) / 1000, cost: top.cost * 144, best: s.label, fits: fitsL, n: all, web, beta: betaFor(m.a, m.b, web),
     note: `${all.toLocaleString('en-US')} scan points in ${ts.length} slices; noise ${fmt(sigma * 12, 3)} in. Best fit ${s.label}` + (fitsL.length > 1 ? ` (also fit: ${fitsL.slice(1, 6).join(', ')}${fitsL.length > 6 ? ', …' : ''})` : '') +
       `; d ${fmt(out.d, 3)}${out.dSeen ? '' : ' (fit)'}, bf ${fmt(out.bf, 3)}${out.bfSeen ? '' : ' (fit)'}` + (out.tf != null ? `, tf ${fmt(out.tf, 3)}` : '') + (out.tw != null ? `, tw ${fmt(out.tw, 3)}` : '') + ' in' +
@@ -668,9 +671,12 @@ async function readMembersFromScan(list) {
   list.forEach(m => { const d = detail && detail.get(m), r = readMember(m, d ? { cloud: d } : {}); if (d) m.readNote = (m.readNote || '') + ` Read at full resolution (${d.n.toLocaleString('en-US')} points near the member).`; if (r.ok) ok++; });
   return { ok, full: !!detail };
 }
+// last scan reading of each member's section (points kept in memory only, for the report)
+const sectionCache = new WeakMap();
 function readMember(m, opt = {}) {
   const r = readSection(m, opt); m.readNote = r.note; m.readWarn = !r.ok || r.warn;
   if (r.ok) {
+    sectionCache.set(m, { pts: r.sectionPts, best: r.best, noise: r.noise, n: r.n });
     m.d = r.d; m.bf = r.bf; m.dsrc = 'scan'; m.fits = r.fits; m.fitsFor = [r.d, r.bf]; m.noise = r.noise; m.best = r.best; m.dFit = !r.dSeen; m.bfFit = !r.bfSeen;
     if (!m.betaSet) m.beta = r.beta;
     // thicknesses: the scan's readings unless a gauge reading was entered
@@ -913,5 +919,5 @@ const getTable = l => window.Auth && Auth.locked
 Promise.all(LIBS.filter(l => l.file).map(l => getTable(l).then(a => a.map((s, i) => Object.assign(s, { lib: l.id, id: l.id + ':' + s.label })))))
   .then(parts => { SHAPES = parts.flat(); $('info').textContent = SHAPES.length + ' shapes loaded. Open a scan, or load the sample frame.'; refresh(); })
   .catch(() => $('info').textContent = 'The shape tables could not be loaded. Reload the page to try again.');
-window.Sizer = { config: { set maxPts(v) { MAXPTS = v; }, get maxPts() { return MAXPTS; } }, readMembersFromScan, setCloud, match, dimRows, millTol, betaFor, webDir, readMembers, staad, dxf, P, readSection, readMember, get cloud() { return cloud; }, get shapes() { return SHAPES; }, sample };
+window.Sizer = { sectionPts: m => sectionCache.get(m) || null, config: { set maxPts(v) { MAXPTS = v; }, get maxPts() { return MAXPTS; } }, readMembersFromScan, setCloud, match, dimRows, millTol, betaFor, webDir, readMembers, staad, dxf, P, readSection, readMember, get cloud() { return cloud; }, get shapes() { return SHAPES; }, sample };
 }

@@ -207,7 +207,7 @@
   const HW = { ' ': 278, '!': 278, '"': 355, '#': 556, '%': 889, '&': 667, "'": 191, '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278, ':': 278, ';': 278, '=': 584, '?': 556,
     I: 278, J: 500, M: 833, W: 944, m: 833, w: 722, i: 222, j: 222, l: 222, f: 278, t: 278, r: 333 };
   const tw = (s, h) => [...s].reduce((a, ch) => a + (HW[ch] || (/[0-9]/.test(ch) ? 556 : /[A-Z]/.test(ch) ? 667 : 520)), 0) / 1000 * h;
-  const pstr = s => '(' + s.replace(/[\\()]/g, c => '\\' + c).replace(/×/g, '\\327').replace(/°/g, '\\260').replace(/[^\x20-\x7e\\]/g, '?') + ')';
+  const pstr = s => '(' + s.replace(/[\\()]/g, c => '\\' + c).replace(/×/g, '\\327').replace(/°/g, '\\260').replace(/·/g, '\\267').replace(/±/g, '\\261').replace(/–/g, '\\226').replace(/—/g, '\\227').replace(/[^\x20-\x7e\\]/g, '?') + ')';
 
   function pdf(D) {
     const PW = 17, PH = 11, pages = [];
@@ -322,6 +322,7 @@
     return L.concat(ents, ['0', 'ENDSEC', '0', 'EOF']).join('\r\n') + '\r\n';
   }
   const eLine = (lay, a, b) => ['0', 'LINE', '8', lay, '10', num(a[0]), '20', num(a[1]), '30', num(a[2] || 0), '11', num(b[0]), '21', num(b[1]), '31', num(b[2] || 0)];
+  const e3dFace = (lay, a, b, c, d) => ['0', '3DFACE', '8', lay, ...[a, b, c, d].flatMap((p, k) => [String(10 + k), num(p[0]), String(20 + k), num(p[1]), String(30 + k), num(p[2])])];
   const ePoint = (lay, p) => ['0', 'POINT', '8', lay, '10', num(p[0]), '20', num(p[1]), '30', num(p[2] || 0)];
   function eText(lay, p, h, s, rot = 0, al = 'lb') {
     const ha = { l: 0, c: 1, r: 2 }[al[0]], va = { b: 1, m: 2, t: 3 }[al[1]];
@@ -369,6 +370,15 @@
       const lay = 'STEEL-' + lname(g.size) + (g.status === 'lightest' || g.status === 'none' ? '-VERIFY' : '');
       layers[lay] = { c: ACI[g.status] };
       g.segs.forEach(([a, b]) => ents.push(...eLine(lay, W(a), W(b))));
+      // solid look: the flanges and web as boxes of 3DFACEs (shaded in AutoCAD, Civil 3D and Navisworks)
+      const sh = g.sh || { d: +g.m.d || 12, bf: +g.m.bf || 6, tf: +g.m.tf || 0.5, tw: +g.m.tw || 0.3 }, h = sh.d / 24, b = sh.bf / 24, t = sh.tf / 12, u = sh.tw / 24;
+      const at = (s, q) => W(add(add(g.m.a, mul(g.e, s * g.L)), add(mul(g.f, q[0]), mul(g.w, q[1]))));
+      [[-b, b, h - t, h], [-u, u, -h + t, h - t], [-b, b, -h, -h + t]].forEach(([x0, x1, y0, y1]) => {
+        const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        for (let k = 0; k < 4; k++) { const p = c[k], q = c[(k + 1) % 4]; ents.push(...e3dFace(lay + '-SOLID', at(0, p), at(0, q), at(1, q), at(1, p))); }
+        ents.push(...e3dFace(lay + '-SOLID', ...c.map(p => at(0, p))), ...e3dFace(lay + '-SOLID', ...c.map(p => at(1, p))));
+      });
+      layers[lay + '-SOLID'] = { c: ACI[g.status] };
       ents.push(...eLine('S-CL', W(g.m.a), W(g.m.b)));
       const top = add(g.mid, [0, 0, (g.kind === 'col' ? 0 : g.halfZ) + 0.4]);
       ents.push(...eText('S-TAG', W(top), 0.35, g.m.tag + ' ' + g.size + (g.status === 'lightest' || g.status === 'none' ? ' VERIFY' : ''), 0, 'cb'));
@@ -376,6 +386,168 @@
     const c = S().cloud;
     if (withScan && c) { const step = Math.max(1, Math.ceil(c.n / 60000)); for (let i = 0; i < c.n; i += step) ents.push(...ePoint('S-SCAN', W([c.x[i], c.y[i], c.z[i]]))); }
     return dxfDoc(layers, ents, 2);
+  }
+
+  // ------------------------------------------------------------------ member section report (PDF, Letter)
+  // A summary page (method, tolerances, schedule, 3D view of the frame), then one page per member: the scan's
+  // section points over the matched shape's outline with d, bf, tf and tw dimensioned, the scan against the
+  // shape table, details of the reading, and a 3D view with the member highlighted.
+  function report(D) {
+    const PW = 8.5, PH = 11, pages = []; let o = [];
+    const n = v => (Math.round(v * 72 * 100) / 100).toString();
+    const rgb = (c, f) => o.push(c.map(x => x.toFixed(3)).join(' ') + (f ? ' rg' : ' RG'));
+    const lw = w => o.push(w + ' w');
+    const L = (a, b) => o.push(`${n(a[0])} ${n(a[1])} m ${n(b[0])} ${n(b[1])} l S`);
+    const R = (x, y, w, h, fill) => o.push(`${n(x)} ${n(y)} ${n(w)} ${n(h)} re ${fill ? 'f' : 'S'}`);
+    const T = (p, s, h, al = 'lb', bold = false, rot = 0) => {
+      s = String(s); const w = tw(s, h), c = Math.cos(rot), si = Math.sin(rot), dx = al[0] === 'c' ? -w / 2 : al[0] === 'r' ? -w : 0, dy = al[1] === 'm' ? -h * 0.35 : 0;
+      o.push(`BT /${bold ? 'F2' : 'F1'} ${(h * 72).toFixed(2)} Tf ${c.toFixed(4)} ${si.toFixed(4)} ${(-si).toFixed(4)} ${c.toFixed(4)} ${n(p[0] + dx * c - dy * si)} ${n(p[1] + dx * si + dy * c)} Tm ${pstr(s)} Tj ET`);
+    };
+    const wrap = (s, h, w) => { const out = []; let line = ''; String(s).split(' ').forEach(word => { const t = line ? line + ' ' + word : word; if (tw(t, h) > w && line) { out.push(line); line = word; } else line = t; }); if (line) out.push(line); return out; };
+    const para = (x, y, s, h, w, lead = 1.35) => { wrap(s, h, w).forEach((ln, i) => T([x, y - i * h * lead], ln, h)); return y - wrap(s, h, w).length * h * lead; };
+    const header = (title, sub, pg) => {
+      rgb([0.071, 0.251, 0.878], true); R(0, PH - 0.9, PW, 0.9, true);
+      o.push('1 1 1 rg'); T([0.6, PH - 0.5], title, 0.24, 'lb', true); T([0.6, PH - 0.74], sub, 0.11);
+      o.push('0.290 0.333 0.408 rg'); T([0.6, 0.4], `${D.project} · steel section report from laser scan · ${new Date().toISOString().slice(0, 10)}`, 0.085); T([PW - 0.6, 0.4], 'Page ' + pg, 0.085, 'rb');
+      o.push('0 0 0 rg');
+    };
+    // 3D view of the frame, one member highlighted (isometric, z up)
+    const iso = (x0, y0, w, h, hi) => {
+      const P = p => [(p[0] - p[1]) * 0.866, p[2] + (p[0] + p[1]) * 0.5];
+      const all = D.M.flatMap(g => [P(g.m.a), P(g.m.b)]); if (!all.length) return;
+      const u0 = Math.min(...all.map(q => q[0])), u1 = Math.max(...all.map(q => q[0])), v0 = Math.min(...all.map(q => q[1])), v1 = Math.max(...all.map(q => q[1]));
+      const s = Math.min(w / Math.max(1e-6, u1 - u0), h / Math.max(1e-6, v1 - v0)) * 0.9, X = q => [x0 + w / 2 + (q[0] - (u0 + u1) / 2) * s, y0 + h / 2 + (q[1] - (v0 + v1) / 2) * s];
+      D.M.forEach(g => { if (g === hi) return; rgb([0.70, 0.73, 0.80]); lw(1.2); L(X(P(g.m.a)), X(P(g.m.b))); });
+      D.M.forEach(g => { const c = X([(P(g.m.a)[0] + P(g.m.b)[0]) / 2, (P(g.m.a)[1] + P(g.m.b)[1]) / 2]); if (g !== hi) { o.push('0.45 0.48 0.56 rg'); T([c[0] + 0.04, c[1] + 0.03], g.m.tag, 0.07); } });
+      if (hi) { rgb(COL[hi.status]); lw(3.2); L(X(P(hi.m.a)), X(P(hi.m.b))); const c = X([(P(hi.m.a)[0] + P(hi.m.b)[0]) / 2, (P(hi.m.a)[1] + P(hi.m.b)[1]) / 2]); rgb(COL[hi.status], true); T([c[0] + 0.06, c[1] + 0.05], hi.m.tag, 0.11, 'lb', true); }
+      o.push('0 0 0 rg'); rgb([0, 0, 0]);
+    };
+    const STAT = { matched: 'Matched', set: 'Set after field check', lightest: 'Smaller used: VERIFY', none: 'Not identified: measure by hand' };
+    // ---- summary page
+    header('Steel section report', `Scan: ${D.scan || '-'}  ·  ${D.M.length} members  ·  sizes checked against ${[...new Set(D.M.map(g => g.sh ? g.sh.lib : null).filter(Boolean))].map(l => ({ aisc: 'AISC v14.1', en: 'EN 10365', uk: 'UB/UC' }[l] || l)).join(', ') || 'the selected tables'}`, 1);
+    let y = PH - 1.3;
+    o.push('0.078 0.129 0.239 rg'); T([0.6, y], 'How the sizes were read', 0.15, 'lb', true); y -= 0.26;
+    o.push('0.290 0.333 0.408 rg');
+    y = para(0.6, y, 'Each member was sliced up to seven times along its clear length, away from connections. The axis was straightened from the slices, pipes and other clutter were removed, and every shape in the selected tables was fitted to the points. d, bf, tf and tw are measured face to face where both faces are in the scan; a size the scan did not see is marked (fit). Where the readings fit more than one weight, the smaller, lighter shape is used and the member is marked VERIFY. UT gauge or caliper readings of tf and tw override the scan.', 0.1, 7.3) - 0.15;
+    y = para(0.6, y, 'Allowed: d and bf, the ASTM A6 or EN 10034 rolling tolerance plus the scan tolerance; tf and tw, the gauge tolerance, or at least ±0.10 in from the scan alone.', 0.1, 7.3) - 0.25;
+    o.push('0.078 0.129 0.239 rg'); T([0.6, y], 'Member schedule', 0.15, 'lb', true); y -= 0.28;
+    const cols = [[0.6, 'Mark'], [1.15, 'Size'], [2.15, 'Status'], [4.0, 'Scan d x bf, in'], [5.35, 'tf / tw, in'], [6.85, 'Length']];
+    o.push('0 0 0 rg'); cols.forEach(([x, t]) => T([x, y], t, 0.09, 'lb', true)); lw(0.6); rgb([0, 0, 0]); L([0.6, y - 0.06], [PW - 0.6, y - 0.06]); y -= 0.24;
+    D.sched.forEach((r, i) => { if (y < 4.6) return; const g = D.M[i];
+      rgb(COL[g.status], true); T([0.6, y], r[0], 0.09, 'lb', true); T([1.15, y], r[1], 0.09, 'lb', true); T([2.15, y], STAT[g.status].replace(': measure by hand', ''), 0.085);
+      o.push('0 0 0 rg'); T([4.0, y], r[3], 0.09); T([5.35, y], r[4].replace(' (gauge)', ' g').replace(' (scan)', ' s'), 0.085); T([6.85, y], r[6], 0.09); y -= 0.2; });
+    if (D.sched.length && y < 4.6) { o.push('0.29 0.33 0.41 rg'); T([0.6, y], 'Every member has its own page.', 0.085); }
+    o.push('0.078 0.129 0.239 rg'); T([0.6, 4.3], 'The frame', 0.15, 'lb', true);
+    lw(0.6); rgb([0.84, 0.86, 0.92]); R(0.6, 0.75, 7.3, 3.4); iso(0.6, 0.75, 7.3, 3.4, null);
+    pages.push(o.join('\n'));
+    // ---- one page per member
+    D.M.forEach((g, i) => {
+      o = []; const m = g.m, sh = g.sh, sp = S().sectionPts(m);
+      header(`${m.tag}  ${g.size}`, `${STAT[g.status]}  ·  ${g.kind === 'col' ? 'column' : g.kind === 'beam' ? 'beam' : 'brace'}  ·  length ${ftin(g.L)}`, i + 2);
+      // section view
+      const bx = 0.6, by = 4.9, bw = 4.2, bh = 5.3; lw(0.6); rgb([0.84, 0.86, 0.92]); R(bx, by, bw, bh);
+      o.push('0.29 0.33 0.41 rg'); T([bx + 0.08, by + bh - 0.2], 'Section from the scan (points) over the shape (outline)', 0.085);
+      if (sh) {
+        const d = sh.d, bf = sh.bf, t = sh.tf, u = sh.tw / 2, h = d / 2, b = bf / 2, ext = Math.max(d, bf) + 5;
+        const s = Math.min((bw - 0.6) / ext, (bh - 0.9) / ext), cx = bx + bw / 2 - 0.15, cy = by + bh / 2 - 0.1, X = q => [cx + q[0] * s, cy + q[1] * s];
+        const poly = [[-b, -h], [b, -h], [b, -h + t], [u, -h + t], [u, h - t], [b, h - t], [b, h], [-b, h], [-b, h - t], [-u, h - t], [-u, -h + t], [-b, -h + t]];
+        o.push('0.961 0.851 0.690 rg'); o.push(poly.map((q, k) => `${n(X(q)[0])} ${n(X(q)[1])} ${k ? 'l' : 'm'}`).join(' ') + ' h f');
+        if (sp && sp.pts) { o.push('0.071 0.251 0.878 rg'); const r = 0.018; let run = []; sp.pts.forEach(q => { const p = X(q); run.push(`${n(p[0] - r)} ${n(p[1] - r)} ${n(2 * r)} ${n(2 * r)} re`); if (run.length > 400) { o.push(run.join(' ') + ' f'); run = []; } }); if (run.length) o.push(run.join(' ') + ' f'); }
+        else { o.push('0.55 0.35 0.0 rg'); T([bx + 0.08, by + 0.12], 'Points not in this session: read the member from the scan again to show them.', 0.075); }
+        // dimension lines
+        o.push('0 0 0 rg'); rgb([0.08, 0.13, 0.24]); lw(0.6);
+        const tick = 0.05, dimV = (x, ya, yb, txt) => { L([x, ya], [x, yb]); L([x - tick, ya - tick], [x + tick, ya + tick]); L([x - tick, yb - tick], [x + tick, yb + tick]); T([x + 0.12, (ya + yb) / 2], txt, 0.1, 'cm', false, Math.PI / 2); };
+        const dimH = (y, xa, xb, txt) => { L([xa, y], [xb, y]); L([xa - tick, y - tick], [xa + tick, y + tick]); L([xb - tick, y - tick], [xb + tick, y + tick]); T([(xa + xb) / 2, y - 0.17], txt, 0.1, 'cb'); };
+        const fmt3 = v => v == null || v === '' ? '-' : (+v).toFixed(3);
+        const dx = X([b, 0])[0] + 0.35; L([X([b, h])[0] + 0.05, X([0, h])[1]], [dx + 0.05, X([0, h])[1]]); L([X([b, -h])[0] + 0.05, X([0, -h])[1]], [dx + 0.05, X([0, -h])[1]]);
+        dimV(dx, X([0, -h])[1], X([0, h])[1], `d  scan ${fmt3(m.d)}${m.dFit ? ' (fit)' : ''}  |  table ${fmt3(sh.d)}`);
+        const dy = X([0, -h])[1] - 0.35; L([X([-b, -h])[0], X([0, -h])[1] - 0.05], [X([-b, -h])[0], dy - 0.05]); L([X([b, -h])[0], X([0, -h])[1] - 0.05], [X([b, -h])[0], dy - 0.05]);
+        dimH(dy, X([-b, 0])[0], X([b, 0])[0], `bf  scan ${fmt3(m.bf)}${m.bfFit ? ' (fit)' : ''}  |  table ${fmt3(sh.bf)}`);
+        const src = m.tsrc === 'gauge' ? 'gauge' : 'scan';
+        const tfP = X([-b * 0.55, h - t / 2]), twP = X([u, -h * 0.35]);
+        L(tfP, [tfP[0] - 0.25, tfP[1] + 0.42]); T([tfP[0] - 0.27, tfP[1] + 0.46], `tf ${fmt3(m.tf)} ${m.tf != null && m.tf !== '' ? '(' + src + ')' : ''} | ${fmt3(sh.tf)}`, 0.085, 'lb');
+        L(twP, [twP[0] + 0.45, twP[1] - 0.3]); T([twP[0] + 0.47, twP[1] - 0.36], `tw ${fmt3(m.tw)} ${m.tw != null && m.tw !== '' ? '(' + src + ')' : ''} | ${fmt3(sh.tw)}`, 0.085, 'lb');
+      }
+      // table: scan vs shape table
+      const tx = 5.05; let ty = by + bh - 0.2;
+      o.push('0.078 0.129 0.239 rg'); T([tx, ty], 'Scan vs shape table, in', 0.12, 'lb', true); ty -= 0.3;
+      o.push('0 0 0 rg'); [['Dim', 0], ['Scan', 0.42], ['Table', 1.0], ['Allowed', 1.55], ['', 2.6]].forEach(([t, dx]) => T([tx + dx, ty], t, 0.085, 'lb', true));
+      lw(0.6); rgb([0, 0, 0]); L([tx, ty - 0.06], [PW - 0.6, ty - 0.06]); ty -= 0.24;
+      if (sh) S().dimRows(m, sh).forEach(r => {
+        const meas = r.meas == null || r.meas === '' ? '-' : (+r.meas).toFixed(3) + ((r.k === 'd' && m.dFit) || (r.k === 'bf' && m.bfFit) ? 'f' : '');
+        T([tx, ty], r.k, 0.09); T([tx + 0.42, ty], meas, 0.09); T([tx + 1.0, ty], r.tab == null ? '-' : (+r.tab).toFixed(3), 0.09);
+        T([tx + 1.55, ty], `+${r.plus.toFixed(3)}/-${r.minus.toFixed(3)}`, 0.08);
+        rgb(r.st === 'pass' ? [0.10, 0.50, 0.22] : r.st === 'flag' ? [0.78, 0.16, 0.16] : [0.45, 0.48, 0.56], true); T([tx + 2.6, ty], r.st.toUpperCase(), 0.075, 'lb', true); o.push('0 0 0 rg'); ty -= 0.22; });
+      o.push('0.29 0.33 0.41 rg'); T([tx, ty - 0.02], 'f: from the fit, not seen face to face', 0.07); ty -= 0.4;
+      // details
+      o.push('0.078 0.129 0.239 rg'); T([tx, ty], 'Reading', 0.12, 'lb', true); ty -= 0.26; o.push('0.29 0.33 0.41 rg');
+      const det = [`Weight ${sh ? sh.W : '-'} lb/ft`, `Web direction (STAAD BETA) ${m.beta != null && m.beta !== '' ? m.beta + ' deg' : '-'}`, `Scan noise ${sp && sp.noise != null ? sp.noise.toFixed(3) + ' in' : (m.noise != null ? (+m.noise).toFixed(3) + ' in' : '-')}`,
+        `Thicknesses from ${m.tsrc === 'gauge' ? 'UT gauge / caliper (±' + (+m.gtol || 0.02) + ' in)' : 'the scan (±' + (+m.ttol || 0.1) + ' in)'}`, `Other shapes that fit: ${(m.fits || []).filter(l => l !== g.size).slice(0, 5).join(', ') || 'none'}`];
+      det.forEach(t => { wrap(t, 0.085, PW - 0.6 - tx).forEach(l => { T([tx, ty], l, 0.085); ty -= 0.17; }); });
+      // ends, note and 3D locator
+      const o0 = D.origin || [0, 0, 0], E = p => p.map((v, k) => (v + o0[k]).toFixed(2)).join(', ');
+      let yy = by - 0.3; o.push('0.078 0.129 0.239 rg'); T([0.6, yy], 'Ends (scan coordinates, ft)', 0.12, 'lb', true); yy -= 0.24; o.push('0.29 0.33 0.41 rg');
+      T([0.6, yy], `A: ${E(m.a)}`, 0.085); yy -= 0.17; T([0.6, yy], `B: ${E(m.b)}`, 0.085); yy -= 0.28;
+      if (m.readNote) { o.push('0.078 0.129 0.239 rg'); T([0.6, yy], 'Scan reading note', 0.12, 'lb', true); yy -= 0.22; o.push('0.29 0.33 0.41 rg'); yy = para(0.6, yy, m.readNote, 0.08, 4.2, 1.3); }
+      lw(0.6); rgb([0.84, 0.86, 0.92]); R(5.05, 0.75, 2.85, 3.6); iso(5.05, 0.75, 2.85, 3.3, g); o.push('0.29 0.33 0.41 rg'); T([5.13, 4.17], 'Where it is', 0.085, 'lb', true);
+      pages.push(o.join('\n'));
+    });
+    return pdfFile(pages, PW * 72, PH * 72);
+  }
+
+  // ------------------------------------------------------------------ IFC (IFC2X3): Revit, Navisworks, Advance Steel, Autodesk Viewer
+  // Columns, beams and braces as IfcColumn / IfcBeam / IfcMember with I-shape profiles (the matched size) extruded
+  // along the member, placed in the scan's own coordinates (the site offset on IfcSite), metres. Each carries a
+  // property set with the scan readings, so a selected member in Revit or Navisworks shows them.
+  function ifc(D) {
+    const L = []; let id = 0; const add = s => { id++; L.push(`#${id}=${s};`); return '#' + id; };
+    const A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+    const guid = () => { let s = A[Math.floor(Math.random() * 4)]; for (let k = 1; k < 22; k++) s += A[Math.floor(Math.random() * 64)]; return `'${s}'`; };
+    const str = s => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/[^\x20-\x7e]/g, '?')}'`;
+    const f = v => { const x = Math.round(v * 1e6) / 1e6; return Number.isInteger(x) ? x + '.' : String(x); };
+    const FT = 0.3048, IN = 0.0254, o0 = D.origin || [0, 0, 0];
+    const pt = p => add(`IFCCARTESIANPOINT((${p.map(f).join(',')}))`), dir = v => add(`IFCDIRECTION((${v.map(f).join(',')}))`);
+    const person = add("IFCPERSON($,$,'',$,$,$,$,$)"), org = add(`IFCORGANIZATION($,${str('Audubon')},$,$,$)`), po = add(`IFCPERSONANDORGANIZATION(${person},${org},$)`);
+    const app = add(`IFCAPPLICATION(${org},'1.0',${str('Audubon Scan Steel App')},'AudubonScanSteel')`);
+    const oh = add(`IFCOWNERHISTORY(${po},${app},$,.ADDED.,$,$,$,${Math.floor(Date.now() / 1000)})`);
+    const u1 = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)'), u2 = add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)'), u3 = add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), u4 = add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)');
+    const units = add(`IFCUNITASSIGNMENT((${u1},${u2},${u3},${u4}))`);
+    const origin = pt([0, 0, 0]), z = dir([0, 0, 1]), x = dir([1, 0, 0]), wcs = add(`IFCAXIS2PLACEMENT3D(${origin},${z},${x})`);
+    const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${wcs},$)`);
+    const proj = add(`IFCPROJECT(${guid()},${oh},${str(D.project)},${str('Steel sized from laser scan')},$,$,$,(${ctx}),${units})`);
+    const sitePl = add(`IFCLOCALPLACEMENT($,${add(`IFCAXIS2PLACEMENT3D(${pt(o0.map(v => v * FT))},${z},${x})`)})`);
+    const site = add(`IFCSITE(${guid()},${oh},${str('Site')},${str('Scan coordinates (site offset on this placement)')},$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
+    const bldPl = add(`IFCLOCALPLACEMENT(${sitePl},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)})`);
+    const bld = add(`IFCBUILDING(${guid()},${oh},${str('Structure')},$,$,${bldPl},$,$,.ELEMENT.,$,$,$)`);
+    const stPl = add(`IFCLOCALPLACEMENT(${bldPl},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)})`);
+    const storey = add(`IFCBUILDINGSTOREY(${guid()},${oh},${str('Scanned steel')},$,$,${stPl},$,$,.ELEMENT.,0.)`);
+    add(`IFCRELAGGREGATES(${guid()},${oh},$,$,${proj},(${site}))`); add(`IFCRELAGGREGATES(${guid()},${oh},$,$,${site},(${bld}))`); add(`IFCRELAGGREGATES(${guid()},${oh},$,$,${bld},(${storey}))`);
+    const steel = add(`IFCMATERIAL(${str('Steel')})`);
+    const elems = [];
+    D.M.forEach(g => {
+      const m = g.m, sh = g.sh || { d: +m.d || 12, bf: +m.bf || 6, tf: +m.tf || 0.5, tw: +m.tw || 0.3 };
+      const plc = add(`IFCLOCALPLACEMENT(${stPl},${add(`IFCAXIS2PLACEMENT3D(${pt(m.a.map(v => v * FT))},${dir(g.e)},${dir(g.f)})`)})`);
+      const prof = add(`IFCISHAPEPROFILEDEF(.AREA.,${str(g.size)},${add(`IFCAXIS2PLACEMENT2D(${pt([0, 0])},$)`)},${f(sh.bf * IN)},${f(sh.d * IN)},${f(sh.tw * IN)},${f(sh.tf * IN)},$)`);
+      const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)},${z},${f(g.L * FT)})`);
+      const body = add(`IFCSHAPEREPRESENTATION(${ctx},'Body','SweptSolid',(${solid}))`);
+      const axis = add(`IFCSHAPEREPRESENTATION(${ctx},'Axis','Curve3D',(${add(`IFCPOLYLINE((${origin},${pt([0, 0, g.L * FT])}))`)}))`);
+      const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${axis},${body}))`);
+      const kind = g.kind === 'col' ? 'IFCCOLUMN' : g.kind === 'beam' ? 'IFCBEAM' : 'IFCMEMBER';
+      const el = add(`${kind}(${guid()},${oh},${str(m.tag)},${str(g.size + (g.status === 'lightest' || g.status === 'none' ? ' (verify)' : ''))},${str(g.size)},${plc},${shape},${str(m.tag)})`);
+      elems.push(el);
+      const lab = v => `IFCLABEL(${str(v)})`, len = v => v == null || v === '' ? '$' : `IFCLENGTHMEASURE(${f(+v * IN)})`, txt = v => `IFCTEXT(${str(v)})`;
+      const props = [['Size', lab(g.size)], ['Status', lab({ matched: 'Matched', set: 'Set after field check', lightest: 'Smaller used - verify', none: 'Not identified' }[g.status])],
+        ['ScanDepth', len(m.d)], ['ScanFlangeWidth', len(m.bf)], ['FlangeThickness', len(m.tf)], ['WebThickness', len(m.tw)],
+        ['ThicknessSource', lab(m.tsrc === 'gauge' ? 'UT gauge / caliper' : 'Scan')], ['WebDirectionBETA', lab(m.beta == null ? '-' : String(m.beta))],
+        ['OtherFits', txt((m.fits || []).filter(l => l !== g.size).slice(0, 8).join(', ') || '-')], ['ReadingNote', txt((m.readNote || '').slice(0, 900))]]
+        .filter(p => p[1] !== '$').map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE(${str(k)},$,${v},$)`));
+      const ps = add(`IFCPROPERTYSET(${guid()},${oh},${str('Audubon_Scan')},$,(${props.join(',')}))`);
+      add(`IFCRELDEFINESBYPROPERTIES(${guid()},${oh},$,$,(${el}),${ps})`);
+    });
+    if (elems.length) { add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},${oh},$,$,(${elems.join(',')}),${storey})`); add(`IFCRELASSOCIATESMATERIAL(${guid()},${oh},$,$,(${elems.join(',')}),${steel})`); }
+    const now = new Date().toISOString().slice(0, 19);
+    return ['ISO-10303-21;', 'HEADER;', `FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]'),'2;1');`,
+      `FILE_NAME(${str((D.project || 'scan') + '.ifc')},'${now}',(''),(${str('Audubon')}),'Audubon Scan Steel App','Audubon Scan Steel App','');`, "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n') + '\n';
   }
 
   // ------------------------------------------------------------------ buttons
@@ -389,10 +561,12 @@
     const run = (fn, name, type, done) => () => { try { const t = fn(); save(t, base() + name, type); msg(done); } catch (e) { msg(e.message); } };
     if (el('drPdf')) el('drPdf').onclick = run(() => pdf(build()), ' steel survey.pdf', 'application/pdf', 'PDF sheet saved: plan, front and side elevations with dimensions between members, member schedule.');
     if (el('drDxf')) el('drDxf').onclick = run(() => dxf2d(build()), ' steel survey 2D.dxf', 'application/dxf', '2D DXF saved, true size in feet. In AutoCAD, SAVEAS gives a DWG.');
+    if (el('drRep')) el('drRep').onclick = run(() => report(build()), ' steel section report.pdf', 'application/pdf', 'Section report saved: a summary page, then one page per member with the scan section, dimensions and the scan against the shape table.');
+    if (el('drIfc')) el('drIfc').onclick = run(() => ifc(build()), ' steel model.ifc', 'application/x-step', 'IFC saved (IFC2X3, metres, in the scan\'s coordinates). Revit: Open or Link IFC. Navisworks: Append. Advance Steel: Import IFC. Autodesk Viewer: drag it in.');
     if (el('dr3d')) el('dr3d').onclick = run(() => dxf3d(build(), el('drPts') && el('drPts').checked), ' steel model 3D.dxf', 'application/dxf',
       '3D DXF saved in the scan\'s coordinates (feet). Navisworks: Append it with the ReCap .rcp. AutoCAD: POINTCLOUDATTACH the .rcp at 0,0,0, then INSERT or XREF this file at 0,0,0.');
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
 
-  window.Drawings = { build, pdf: () => pdf(build()), dxf2d: () => dxf2d(build()), dxf3d: withScan => dxf3d(build(), withScan), ftin, _views: () => build().views };
+  window.Drawings = { build, report: () => report(build()), ifc: () => ifc(build()), pdf: () => pdf(build()), dxf2d: () => dxf2d(build()), dxf3d: withScan => dxf3d(build(), withScan), ftin, _views: () => build().views };
 })();

@@ -1,7 +1,7 @@
 /* Audubon Scan Steel App service worker: the app works offline once opened.
    Network first (so updates arrive at once), the cached copy when offline. Scans are never cached:
    they are opened from the device. Sign-in and approval calls go to Supabase and are not cached. */
-const CACHE = 'audubon-steel-2a2721ba02';
+const CACHE = 'audubon-steel-91ea082ce5';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './js/config.js', './js/auth.js', './js/e57.js', './js/sizer.js', './js/drawings.js',
   './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL).catch(() => {})).then(() => self.skipWaiting())); });

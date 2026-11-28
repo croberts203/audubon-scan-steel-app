@@ -106,8 +106,9 @@ details{margin-top:8px}summary{cursor:pointer;font-size:14px}
   </fieldset>
   <fieldset><legend>Drawings</legend>
     <div class="acts"><button class="btn solid" id="drPdf">Drawing sheet (PDF)</button><button class="btn" id="drDxf">2D drawing (DXF)</button><button class="btn" id="dr3d">3D model (DXF)</button></div>
+    <div class="acts"><button class="btn solid" id="drRep">Section report (PDF)</button><button class="btn" id="drIfc">IFC model (Revit, Navisworks)</button></div>
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="drPts"> Put the scan points in the 3D DXF</label>
-    <p class="small">Plan, front and side elevations with member sizes and dimensions between framing members, and a member schedule. The 3D model is in the scan's coordinates, so it lands on the ReCap scan in Navisworks (Append) or AutoCAD (attach the .rcp at 0,0,0). For DWG, open a DXF in AutoCAD and save as DWG.</p>
+    <p class="small">Section report: one page per member with the scan section, dimensions and the scan against the shape table. IFC: steel members with their sizes for Revit, Navisworks, Advance Steel and Autodesk Viewer. Drawings: plan, front and side elevations with member sizes and dimensions between framing members, and a member schedule. The 3D model is in the scan's coordinates, so it lands on the ReCap scan in Navisworks (Append) or AutoCAD (attach the .rcp at 0,0,0). For DWG, open a DXF in AutoCAD and save as DWG.</p>
     <p class="small" id="drMsg" aria-live="polite"></p>
   </fieldset>
 </aside>
