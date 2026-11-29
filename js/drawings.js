@@ -482,7 +482,7 @@
       // details
       o.push('0.078 0.129 0.239 rg'); T([tx, ty], 'Reading', 0.12, 'lb', true); ty -= 0.26; o.push('0.29 0.33 0.41 rg');
       const det = [`Weight ${sh ? sh.W : '-'} lb/ft`, `Web direction (STAAD BETA) ${m.beta != null && m.beta !== '' ? m.beta + ' deg' : '-'}`, `Scan noise ${sp && sp.noise != null ? sp.noise.toFixed(3) + ' in' : (m.noise != null ? (+m.noise).toFixed(3) + ' in' : '-')}`,
-        `Thicknesses from ${m.tsrc === 'gauge' ? 'UT gauge / caliper (±' + (+m.gtol || 0.02) + ' in)' : 'the scan (±' + (+m.ttol || 0.1) + ' in)'}`, `Other shapes that fit: ${(m.fits || []).filter(l => l !== g.size).slice(0, 5).join(', ') || 'none'}`];
+        `Thicknesses from ${m.tsrc === 'gauge' ? 'UT gauge / caliper (±' + (+m.gtol || 0.02) + ' in)' : 'the scan (±' + S().thkTol(m).toFixed(3) + ' in, including ' + S().regErr().toFixed(3) + ' in registration error between setups)'}`, `Other shapes that fit: ${(m.fits || []).filter(l => l !== g.size).slice(0, 5).join(', ') || 'none'}`];
       det.forEach(t => { wrap(t, 0.085, PW - 0.6 - tx).forEach(l => { T([tx, ty], l, 0.085); ty -= 0.17; }); });
       // ends, note and 3D locator
       const o0 = D.origin || [0, 0, 0], E = p => p.map((v, k) => (v + o0[k]).toFixed(2)).join(', ');

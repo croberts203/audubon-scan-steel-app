@@ -46,6 +46,7 @@ const saveAll = () => { store.set('sizer.projects', projects); store.set('sizer.
 function renderProjects() {
   $('proj').innerHTML = projects.map(p => `<option value="${esc(p.id)}"${p.id === P().id ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
   $('pname').value = P().name;
+  if ($('reg')) $('reg').value = regErr();
   $('libs').innerHTML = LIBS.map(l => l.file
     ? `<label class="chk"><input type="checkbox" data-lib="${l.id}"${P().libs.includes(l.id) ? ' checked' : ''}> ${esc(l.label)}</label>`
     : `<label class="chk na"><input type="checkbox" disabled> ${esc(l.label)} (not loaded yet)</label>`).join('');
@@ -55,7 +56,12 @@ function renderProjects() {
 const shapesOn = () => SHAPES.filter(s => P().libs.includes(s.lib));
 // Thickness tolerance: the scan tolerance when tf/tw were read off the scan; a gauge tolerance
 // when they were measured with a UT thickness gauge (tw) or a caliper at the flange tip (tf).
-const thkTol = m => m.tsrc === 'gauge' ? (+m.gtol || 0.02) : (+m.ttol || +m.tol || 0.125);
+// Thicknesses read from the scan also carry the registration error between scanner setups: a
+// flange's outer face and inner face are usually seen from different setups, so any offset between
+// those setups is added straight onto tf or tw. Enter it from the registration report (ReCap,
+// Cyclone, SCENE); 1/8 in (3 mm) by default, 0 for a single setup.
+const regErr = () => { const v = P().regErr; return v == null || v === '' || isNaN(+v) ? 0.125 : Math.max(0, +v); };
+const thkTol = m => m.tsrc === 'gauge' ? (+m.gtol || 0.02) : (m.ttol != null && m.ttol !== '' ? +m.ttol + regErr() : (+m.tol || 0.125) + regErr());
 function dimRows(m, s) {
   const t = +m.tol || 0.125, tt = thkTol(m), rows = [];
   const add = (k, meas, tab, plus, minus) => {
@@ -684,8 +690,8 @@ function readMember(m, opt = {}) {
       m.tsrc = 'scan';
       m.tf = r.tf != null ? r.tf : null; m.tw = r.tw != null ? r.tw : null;
       const us = [r.utf, r.utw].filter(x => x != null);
-      // stitching (registration) between setups shifts faces seen from different setups, and scan
-      // thicknesses read a little thick on average: they carry at least ±0.10 in
+      // the scan's own reading tolerance, at least ±0.10 in; the registration error between setups
+      // is added on top when sizes are matched (thkTol)
       m.ttol = us.length ? Math.round(Math.max(0.1, 2.5 * Math.max(...us)) * 1000) / 1000 : null;
     }
   }
@@ -891,6 +897,7 @@ function showExport(kind) {
 
 // ---------------------------------------------------------------- wiring
 $('proj').onchange = e => { cur = e.target.value; sel = -1; saveAll(); renderProjects(); refresh(); };
+if ($('reg')) $('reg').onchange = e => { const v = parseFloat(e.target.value); P().regErr = isNaN(v) ? 0.125 : Math.max(0, v); e.target.value = P().regErr; saveAll(); refresh(); };
 $('pname').oninput = e => { P().name = e.target.value; saveAll(); $('proj').selectedOptions[0].textContent = e.target.value || 'Untitled'; };
 $('newp').onclick = () => { const p = { id: 'p' + Date.now(), name: 'Project ' + (projects.length + 1), libs: P().libs.slice(), members: [] }; projects.push(p); cur = p.id; sel = -1; saveAll(); renderProjects(); refresh(); $('pname').focus(); };
 $('libs').onchange = () => { const on = [...document.querySelectorAll('#libs input[data-lib]:checked')].map(i => i.dataset.lib); if (!on.length) return renderProjects(); P().libs = on; saveAll(); refresh(); };
@@ -919,5 +926,5 @@ const getTable = l => window.Auth && Auth.locked
 Promise.all(LIBS.filter(l => l.file).map(l => getTable(l).then(a => a.map((s, i) => Object.assign(s, { lib: l.id, id: l.id + ':' + s.label })))))
   .then(parts => { SHAPES = parts.flat(); $('info').textContent = SHAPES.length + ' shapes loaded. Open a scan, or load the sample frame.'; refresh(); })
   .catch(() => $('info').textContent = 'The shape tables could not be loaded. Reload the page to try again.');
-window.Sizer = { sectionPts: m => sectionCache.get(m) || null, config: { set maxPts(v) { MAXPTS = v; }, get maxPts() { return MAXPTS; } }, readMembersFromScan, setCloud, match, dimRows, millTol, betaFor, webDir, readMembers, staad, dxf, P, readSection, readMember, get cloud() { return cloud; }, get shapes() { return SHAPES; }, sample };
+window.Sizer = { thkTol, regErr, sectionPts: m => sectionCache.get(m) || null, config: { set maxPts(v) { MAXPTS = v; }, get maxPts() { return MAXPTS; } }, readMembersFromScan, setCloud, match, dimRows, millTol, betaFor, webDir, readMembers, staad, dxf, P, readSection, readMember, get cloud() { return cloud; }, get shapes() { return SHAPES; }, sample };
 }

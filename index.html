@@ -89,6 +89,8 @@ details{margin-top:8px}summary{cursor:pointer;font-size:14px}
   <fieldset><legend>Scan</legend>
     <label>Units in the file<select id="unit"><option value="m">metres</option><option value="ft">feet</option><option value="mm">millimetres</option><option value="in">inches</option></select></label>
     <label>Open a point cloud<input type="file" id="file" accept=".pts,.xyz,.txt,.csv,.las,.laz,.e57,.rcp,.rcs"></label>
+    <label>Registration error between scanner setups (in)<input id="reg" type="number" min="0" max="1" step="0.0625" value="0.125"></label>
+    <p class="small" style="margin-top:0">From the registration report (ReCap, Cyclone, SCENE): 1/8 in is about 3 mm. Scan thicknesses carry this on top of their own tolerance; use 0 for a single setup.</p>
     <p class="small" id="info">Loading shape tables…</p>
     <p class="small">E57, PTS, XYZ, TXT, CSV or LAS, exported from ReCap, Navisworks or the scanner software. E57 is always read in metres. Large scans are thinned for display.</p>
     <div class="acts"><button class="btn" id="sample">Load sample frame</button><button class="btn" id="clear">Clear scan</button></div>
