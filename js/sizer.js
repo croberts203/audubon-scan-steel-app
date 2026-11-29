@@ -69,7 +69,10 @@ function dimRows(m, s) {
     const d = meas - tab; rows.push({ k, meas: +meas, tab, diff: d, plus, minus, st: d <= plus + 1e-9 && d >= -minus - 1e-9 ? 'pass' : 'flag' });
   };
   const mt = millTol(s);
-  add('d', m.d, s.d, mt.d[0] + t, mt.d[1] + t); add('bf', m.bf, s.bf, mt.bf[0] + t, mt.bf[1] + t);
+  // a scan can miss up to one point spacing at a flange edge or face, so d and bf read from the scan
+  // may be short (never long) by the point spacing near the member
+  const sp = m.dsrc === 'scan' && +m.sp > 0 ? +m.sp : 0;
+  add('d', m.d, s.d, mt.d[0] + t, mt.d[1] + t + sp); add('bf', m.bf, s.bf, mt.bf[0] + t, mt.bf[1] + t + sp);
   add('tf', m.tf, s.tf, tt, tt); add('tw', m.tw, s.tw, tt, tt); add('k', m.k, s.kdes, t, t);
   return rows;
 }
@@ -103,6 +106,14 @@ function match(m) {
       tag: base[0].label + lib(base[0]) + (one ? ' (measure tf, tw to confirm)' : ' (lightest of ' + base.length + '; measure tf, tw)') };
   }
   const thk = base.filter(s => fitsRows(m, s, meas));
+  // tf and tw read off the scan (no gauge) can confirm the lightest candidate but never move the pick
+  // to a heavier shape: scan thicknesses are the least reliable reading (one face of each pair is often
+  // from another setup, partly hidden, or a fillet), so a heavier answer from them is a discrepancy
+  if (m.tsrc !== 'gauge' && (!thk.length || thk[0] !== base[0])) {
+    const one = base.length === 1;
+    return { status: one ? 'matched' : 'lightest', basis: 'lightest that fits d and bf; scan tf/tw ' + (thk.length ? 'point to ' + thk[0].label : 'match no candidate') + ', smaller used', shape: base[0], cands: base, thk,
+      tag: base[0].label + lib(base[0]) + (one ? ' (measure tf, tw to confirm)' : ' (scan tf/tw ' + (thk.length ? 'suggest ' + thk[0].label : 'do not match') + '; smaller used; verify with a gauge)') };
+  }
   if (thk.length) {
     const one = thk.length === 1 && !miss.length;
     return { status: one ? 'matched' : 'lightest', basis: one ? 'tf and tw match' : thk.length > 1 ? 'lightest of ' + thk.length + ' that match the measured thickness' : 'matches ' + meas.join(' and '),
@@ -512,7 +523,12 @@ function readSection(m, opt = {}) {
   // 1/8 in and three times the noise (sizes it did not see within 3/4 in, from the fit), and any tf or
   // tw it read is within its tolerance.
   const dl = Math.max(0.125, 3 * sigma * 12), tt = Math.max(0.1, 2.5 * Math.max(out.utf || 0, out.utw || 0));
-  const same = near.filter(x => Math.abs(x.d - (out.dSeen ? out.d : s.d)) <= (out.dSeen ? dl : 0.75) && Math.abs(x.bf - (out.bfSeen ? out.bf : s.bf)) <= (out.bfSeen ? dl : 0.75)
+  // point spacing near the member (in): the slices hold this many points on about half the outline.
+  // A face or flange edge can fall up to one spacing short, so a measured size may be short by that
+  // much (never long): shapes up to one spacing larger also fit.
+  const spIn = Math.min(1, Math.sqrt(FIT.slices * 2 * FIT.half * 0.5 * ((2 * s.d + 4 * s.bf - 2 * s.tw) / 12) / Math.max(1, all)) * 12);
+  const near1 = (x, k, v, tol) => { const dv = x[k] - v; return dv <= tol + spIn && dv >= -tol; };
+  const same = near.filter(x => (out.dSeen ? near1(x, 'd', out.d, dl) : Math.abs(x.d - s.d) <= 0.75) && (out.bfSeen ? near1(x, 'bf', out.bf, dl) : Math.abs(x.bf - s.bf) <= 0.75)
     && (out.tf == null || Math.abs(x.tf - out.tf) <= tt) && (out.tw == null || Math.abs(x.tw - out.tw) <= tt));
   // Candidates from evidence: every shape that agrees with each size the scan measured (mill tolerance
   // plus three times its uncertainty) and is not smaller than the points show where a size was not seen
@@ -522,7 +538,7 @@ function readSection(m, opt = {}) {
   const PX = onSteel.map(p => (cT * (p[0] - top.cx) + sT * (p[1] - top.cy)) * 12), PY = onSteel.map(p => (-sT * (p[0] - top.cx) + cT * (p[1] - top.cy)) * 12);
   const spanD = pctl(PY, 0.99) - pctl(PY, 0.01), spanB = pctl(PX, 0.99) - pctl(PX, 0.01), slack = 3 * sigma * 12 + 0.5;
   const within = (x, k, v, u) => { const mt = millTol(x), lim = (k === 'd' ? mt.d : mt.bf), dv = x[k] - v, e = Math.max(1 / 16, 3 * (u || 0));
-    return dv <= lim[0] + e && dv >= -lim[1] - e; };
+    return dv <= lim[0] + e + spIn && dv >= -lim[1] - e; };
   const evid = near.filter(x =>
     (out.dSeen ? within(x, 'd', out.d, out.ud) : x.d >= spanD - slack) &&
     (out.bfSeen ? within(x, 'bf', out.bf, out.ubf) : out.bfFace ? (x.bf >= out.bf - 2 * (out.ubf || 0.5) - slack && x.bf <= out.bf + 2 * (out.ubf || 0.5) + slack) : x.bf >= Math.min(spanB, spanD) - slack) &&
@@ -683,6 +699,9 @@ function readMember(m, opt = {}) {
   const r = readSection(m, opt); m.readNote = r.note; m.readWarn = !r.ok || r.warn;
   if (r.ok) {
     sectionCache.set(m, { pts: r.sectionPts, best: r.best, noise: r.noise, n: r.n });
+    // point spacing near the member (in): the slices hold n points on about half the outline
+    const bs = SHAPES.find(x => x.label === r.best) || null, per = bs ? (2 * bs.d + 4 * bs.bf - 2 * bs.tw) / 12 : 3;
+    m.sp = r.n > 0 ? Math.round(Math.min(1, Math.sqrt(FIT.slices * 2 * FIT.half * 0.5 * per / r.n) * 12) * 100) / 100 : null;
     m.d = r.d; m.bf = r.bf; m.dsrc = 'scan'; m.fits = r.fits; m.fitsFor = [r.d, r.bf]; m.noise = r.noise; m.best = r.best; m.dFit = !r.dSeen; m.bfFit = !r.bfSeen;
     if (!m.betaSet) m.beta = r.beta;
     // thicknesses: the scan's readings unless a gauge reading was entered
