@@ -193,7 +193,7 @@ function setCloud(c, name) {
 let cloudFile = null, cloudKind = null, cloudU = 1;
 function readCloud(f) {
   const u = UNIT[$('unit').value] || 1, n = f.name;
-  if (/\.(rcp|rcs)$/i.test(n)) return $('info').textContent = 'ReCap project files (.rcp/.rcs) can\'t be read directly. In ReCap, export the scan as E57 (all setups, registered), PTS or LAS.';
+  if (/\.(rcp|rcs)$/i.test(n)) return $('info').textContent = 'ReCap project files (.rcp/.rcs) can\'t be read directly. ReCap's format is not published. In ReCap Pro, export the project as E57 (structured: every setup with its registration), or PTS, and open that here.';
   if (/\.e57$/i.test(n)) return readE57(f);
   if (/\.laz$/i.test(n)) return $('info').textContent = 'LAZ (compressed LAS) isn\'t read yet. Export uncompressed LAS or E57.';
   const kind = /\.las$/i.test(n) ? 'las' : 'text';
